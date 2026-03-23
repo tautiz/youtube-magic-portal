@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Magical YouTube Portal</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="ui-layer">
+        <h1 class="title">Tear a Rift in Space and Time</h1>
+        <div class="input-container">
+          <input type="text" id="video-url" value="https://www.youtube.com/watch?v=xxYJONmXE8w&list=RDxxYJONmXE8w&start_radio=1" placeholder="Paste YouTube Link Here..." />
+          <button id="open-portal">Summon Vision</button>
+        </div>
+        <p class="hint">The portal's energies will reveal your sight.</p>
+      </div>
+      
+      <div id="portal-container">
+        <!-- Magic Ring canvas will be appended here by Three.js -->
+        <div id="iframe-wrapper">
+          <iframe id="yt-iframe" src="" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
