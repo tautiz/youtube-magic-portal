@@ -2,29 +2,128 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Magical YouTube Portal</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <title>Magic Portal Component Demo</title>
+    <!-- Demo page styles (not component styles) -->
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Playfair+Display:ital@0;1&display=swap');
+      body {
+        margin: 0;
+        background-color: #050510;
+        background-image: radial-gradient(circle at center, #100b21 0%, #030308 100%);
+        color: #e0d0ff;
+        font-family: 'Cinzel', serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+      }
+      .demo-ui {
+        position: absolute;
+        top: 5%;
+        z-index: 100;
+        text-align: center;
+        background: rgba(10, 5, 20, 0.6);
+        padding: 1.5rem 2rem;
+        border-radius: 12px;
+        border: 1px solid rgba(130, 90, 255, 0.3);
+        backdrop-filter: blur(10px);
+        transition: opacity 0.5s ease;
+      }
+      .title { font-size: 1.5rem; margin-bottom: 1rem; color: #d1bafa; }
+      input {
+        padding: 8px 16px;
+        width: 300px;
+        background: rgba(20, 15, 40, 0.7);
+        border: 1px solid rgba(130, 90, 255, 0.5);
+        color: white;
+        border-radius: 4px;
+        margin-right: 10px;
+      }
+      button {
+        padding: 8px 16px;
+        background: linear-gradient(45deg, #4a2d8c, #631cbd);
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      
+      /* Scale the Web Component container easily from the outside */
+      magic-portal {
+        width: 80vw;
+        max-width: 1000px;
+        height: calc(80vw * 9/16);
+        max-height: calc(1000px * 9/16);
+      }
+      
+      body.playing .demo-ui { opacity: 0.1; }
+      body.playing .demo-ui:hover { opacity: 1; }
+    </style>
   </head>
   <body>
-    <div id="app">
-      <div id="ui-layer">
-        <h1 class="title">Tear a Rift in Space and Time</h1>
-        <div class="input-container">
-          <input type="text" id="video-url" value="https://www.youtube.com/watch?v=xxYJONmXE8w&list=RDxxYJONmXE8w&start_radio=1" placeholder="Paste YouTube Link Here..." />
-          <button id="open-portal">Summon Vision</button>
-        </div>
-        <p class="hint">The portal's energies will reveal your sight.</p>
+    <div class="demo-ui">
+      <h1 class="title">Web Component Demo: &lt;magic-portal&gt;</h1>
+      <div>
+        <input type="text" id="demo-input" value="https://www.youtube.com/watch?v=xxYJONmXE8w&list=RDxxYJONmXE8w" />
+        <button id="demo-btn">Update Video</button>
       </div>
       
-      <div id="portal-container">
-        <!-- Magic Ring canvas will be appended here by Three.js -->
-        <div id="iframe-wrapper">
-          <iframe id="yt-iframe" src="" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-        </div>
+      <div style="margin-top: 15px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: left; font-family: 'Playfair Display', serif;">
+        <label>Pitch: <input type="range" id="pitch" min="-80" max="80" value="0" style="width: 120px;"/></label>
+        <label>Yaw: <input type="range" id="yaw" min="-80" max="80" value="0" style="width: 120px;"/></label>
+        <label>Roll: <input type="range" id="roll" min="-180" max="180" value="0" style="width: 120px;"/></label>
+        <label>Scale: <input type="range" id="scale" min="0.5" max="1.5" step="0.05" value="1" style="width: 120px;"/></label>
       </div>
+
+      <p style="font-size: 0.8rem; color: #a796c9; margin-top: 10px;">Drag the sliders to simulate 3D space. Wait 3 seconds for config update!</p>
     </div>
-    <script type="module" src="/src/main.ts"></script>
+    
+    <!-- Simply drop the tag anywhere! -->
+    <magic-portal video-id="xxYJONmXE8w"></magic-portal>
+
+    <script type="module">
+      import './src/main.ts';
+
+      const portal = document.querySelector('magic-portal');
+      const btn = document.getElementById('demo-btn');
+      const input = document.getElementById('demo-input');
+
+      btn.addEventListener('click', () => {
+        const url = input.value;
+        const match = url.match(/^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/);
+        const videoId = (match && match[2].length === 11) ? match[2] : null;
+        if (videoId) {
+          portal.setAttribute('video-id', videoId);
+          document.body.classList.add('playing');
+        }
+      });
+      
+      // Handle the interactive 3D sliders
+      ['pitch', 'yaw', 'roll', 'scale'].forEach(attr => {
+        document.getElementById(attr).addEventListener('input', (e) => {
+          portal.setAttribute(attr, e.target.value);
+        });
+      });
+      
+      // Auto trigger the play UI state
+      document.body.classList.add('playing');
+
+      // Demonstrate dynamic API usage
+      setTimeout(() => {
+        const config = portal.portalConfig;
+        config.rings.push({
+            colorBase: 0xffd700, // Gold
+            colorGlow: 0xffa500, // Orange
+            speed: 2.0,
+            thickness: 0.005,
+            radiusOffset: 0.04, // Outer boundary
+            intensity: 1.5,
+            organicComplexity: 0.3
+        });
+        portal.portalConfig = config; // Setting it triggers an update!
+      }, 3000);
+    </script>
   </body>
 </html>

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-interface RingConfig {
+export interface RingConfig {
   colorBase: number;
   colorGlow: number;
   speed: number;
@@ -10,8 +10,7 @@ interface RingConfig {
   organicComplexity: number;
 }
 
-// --- CONFIGURATION ---
-const CONFIG = {
+export const DEFAULT_CONFIG = {
   particleColor: new THREE.Color(0xdca3ff),
   animationSpeed: 1.0,
   rings: [
@@ -44,39 +43,11 @@ const CONFIG = {
     }
   ] as RingConfig[]
 };
-// ---------------------
 
-const container = document.getElementById('portal-container')!;
-const appLayer = document.getElementById('app')!;
-const urlInput = document.getElementById('video-url') as HTMLInputElement;
-const summonBtn = document.getElementById('open-portal')!;
-const ytIframe = document.getElementById('yt-iframe') as HTMLIFrameElement;
-
-function extractYouTubeID(url: string) {
-  const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
-  const match = url.match(regExp);
-  return (match && match[2].length === 11) ? match[2] : null;
-}
-
-const scene = new THREE.Scene();
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-camera.position.z = 1;
-
-const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-renderer.domElement.classList.add('webgl');
-container.appendChild(renderer.domElement);
-
-function resize() {
-  const w = container.clientWidth;
-  const h = container.clientHeight;
-  renderer.setSize(w, h, false);
-}
-window.addEventListener('resize', resize);
-
-function generateFragmentShader() {
+function generateFragmentShader(config: typeof DEFAULT_CONFIG) {
   let ringLogic = "";
   
-  CONFIG.rings.forEach((r, i) => {
+  config.rings.forEach((r, i) => {
     const cb = new THREE.Color(r.colorBase);
     const cbStr = "vec3(" + cb.r.toFixed(3) + ", " + cb.g.toFixed(3) + ", " + cb.b.toFixed(3) + ")";
     const cg = new THREE.Color(r.colorGlow);
@@ -88,7 +59,6 @@ function generateFragmentShader() {
     const intensity = r.intensity.toFixed(3);
     const complex = r.organicComplexity.toFixed(3);
     
-    // Construct the GLSL safely without $
     ringLogic += `
       {
           float speed = ` + speed + `;
@@ -195,123 +165,290 @@ function generateFragmentShader() {
   `;
 }
 
-// Shader Material for Portal Ring
-const portalMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    uTime: { value: 0 }
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: generateFragmentShader(),
-  transparent: true,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false
-});
+export class MagicPortal extends HTMLElement {
+  private config: typeof DEFAULT_CONFIG;
+  private scene?: THREE.Scene;
+  private camera?: THREE.OrthographicCamera;
+  private renderer?: THREE.WebGLRenderer;
+  private portalMaterial?: THREE.ShaderMaterial;
+  private particleMaterial?: THREE.ShaderMaterial;
+  private clock?: THREE.Clock;
+  private animationFrameId?: number;
+  private resizeObserver?: ResizeObserver;
 
-const planeGeometry = new THREE.PlaneGeometry(2, 2);
-const portalMesh = new THREE.Mesh(planeGeometry, portalMaterial);
-scene.add(portalMesh);
-
-// Particles System for Magical Dust
-const particleCount = 150;
-const pGeom = new THREE.BufferGeometry();
-const pPos = new Float32Array(particleCount * 3);
-const pScale = new Float32Array(particleCount);
-const pOffset = new Float32Array(particleCount);
-
-for (let i = 0; i < particleCount; i++) {
-  const angle = Math.random() * Math.PI * 2;
-  const radius = 0.88 + (Math.random() - 0.5) * 0.08;
-  pPos[i*3] = Math.cos(angle) * radius;
-  pPos[i*3+1] = Math.sin(angle) * radius;
-  pPos[i*3+2] = 0;
-  
-  pScale[i] = Math.random();
-  pOffset[i] = Math.random() * Math.PI * 2;
-}
-
-pGeom.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-pGeom.setAttribute('aScale', new THREE.BufferAttribute(pScale, 1));
-pGeom.setAttribute('aOffset', new THREE.BufferAttribute(pOffset, 1));
-
-const particleMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    uTime: { value: 0 },
-    uColor: { value: CONFIG.particleColor }
-  },
-  vertexShader: `
-    uniform float uTime;
-    attribute float aScale;
-    attribute float aOffset;
-    varying float vAlpha;
-    void main() {
-      float angle = atan(position.y, position.x) + uTime * 0.2 * (aScale > 0.5 ? 1.0 : -0.8);
-      float radius = length(position.xy) + sin(uTime + aOffset) * 0.02;
-      vec3 newPos = vec3(cos(angle) * radius, sin(angle) * radius, position.z);
-      
-      vec4 mvPosition = modelViewMatrix * vec4(newPos, 1.0);
-      gl_PointSize = (15.0 + sin(uTime * 3.0 + aOffset) * 8.0 * aScale);
-      gl_Position = projectionMatrix * mvPosition;
-      
-      vAlpha = 0.4 + 0.6 * sin(uTime * 2.0 + aOffset);
-    }
-  `,
-  fragmentShader: `
-    uniform vec3 uColor;
-    varying float vAlpha;
-    void main() {
-      vec2 st = gl_PointCoord - vec2(0.5);
-      float dist = length(st);
-      if (dist > 0.5) discard;
-      float glow = 0.5 / dist - 1.0;
-      gl_FragColor = vec4(uColor * glow, vAlpha * clamp(glow, 0.0, 1.0));
-    }
-  `,
-  transparent: true,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false
-});
-
-const particles = new THREE.Points(pGeom, particleMaterial);
-scene.add(particles);
-
-// Animation Loop
-const clock = new THREE.Clock();
-
-function animate() {
-  requestAnimationFrame(animate);
-  const time = clock.getElapsedTime() * CONFIG.animationSpeed;
-  
-  portalMaterial.uniforms.uTime.value = time;
-  particleMaterial.uniforms.uTime.value = time;
-  
-  renderer.render(scene, camera);
-}
-
-requestAnimationFrame(() => {
-  resize();
-  animate();
-});
-
-// Event Listeners for Interaction
-summonBtn.addEventListener('click', () => {
-  const url = urlInput.value.trim();
-  const videoId = extractYouTubeID(url);
-  
-  if (videoId) {
-    ytIframe.src = "https://www.youtube.com/embed/" + videoId + "?autoplay=1&mute=0&controls=1&loop=1&playlist=" + videoId;
-    appLayer.classList.add('playing');
-    container.classList.add('active');
-  } else {
-    alert("Please enter a valid YouTube link... The magic cannot manifest an empty vision.");
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.config = JSON.parse(JSON.stringify(DEFAULT_CONFIG)); 
   }
-});
 
-urlInput.addEventListener('keypress', (e) => {
-  if (e.key === 'Enter') summonBtn.click();
-});
+  // Allow setting custom configuration dynamically
+  set portalConfig(newConfig: Partial<typeof DEFAULT_CONFIG>) {
+    this.config = { ...this.config, ...newConfig };
+    this.rebuildShader();
+  }
+
+  get portalConfig() {
+    return this.config;
+  }
+
+  // Observed attributes for easy HTML-level configuration
+  static get observedAttributes() {
+    return ['video-id', 'no-interaction', 'pitch', 'yaw', 'roll', 'scale', 'width', 'height'];
+  }
+
+  attributeChangedCallback(name: string, _oldVal: string, newVal: string) {
+    if (name === 'video-id') {
+      const iframe = this.shadowRoot?.querySelector('#yt-iframe') as HTMLIFrameElement;
+      if (iframe && newVal) {
+        iframe.src = "https://www.youtube.com/embed/" + newVal + "?autoplay=1&mute=0&controls=1&loop=1&playlist=" + newVal;
+      }
+    } else if (['pitch', 'yaw', 'roll', 'scale'].includes(name)) {
+      this.updateTransform();
+    } else if (name === 'width') {
+      this.style.width = isNaN(Number(newVal)) ? newVal : newVal + 'px';
+    } else if (name === 'height') {
+      this.style.height = isNaN(Number(newVal)) ? newVal : newVal + 'px';
+    }
+  }
+
+  private updateTransform() {
+      const container = this.shadowRoot?.getElementById('portal-container');
+      if (container) {
+          const pitch = this.getAttribute('pitch') || '0';
+          const yaw = this.getAttribute('yaw') || '0';
+          const roll = this.getAttribute('roll') || '0';
+          const scale = this.getAttribute('scale') || '1';
+          container.style.transform = `perspective(1200px) rotateX(${pitch}deg) rotateY(${yaw}deg) rotateZ(${roll}deg) scale(${scale})`;
+      }
+  }
+
+  connectedCallback() {
+      // Define inner markup with isolated styles
+      this.shadowRoot!.innerHTML = `
+        <style>
+          :host {
+            display: block;
+            position: relative;
+            width: 100%;
+            height: 100%;
+            min-width: 300px;
+            min-height: 200px;
+          }
+          
+          #portal-container {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none; /* Let canvas handle its own depth, but mostly we want clicks to pass to iframe if possible */
+            transform-style: preserve-3d;
+            transition: transform 0.1s ease-out;
+          }
+          
+          canvas.webgl {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* Let clicks pass through the magic ring to the iframe */
+          }
+          
+          #iframe-wrapper {
+            position: relative;
+            width: 86%; /* Slightly smaller than canvas bounds to fit inside ring (0.86 aligns with 0.88 radius) */
+            height: 86%;
+            border-radius: 50%; /* Oval/ellipse shape to match WebGL */
+            overflow: hidden;
+            z-index: 5;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.9) inset;
+            background: #000;
+            pointer-events: auto; 
+            border: 4px solid rgba(130, 90, 255, 0.2);
+          }
+          
+          #yt-iframe {
+            width: 150%;
+            height: 150%;
+            border: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            /* Fill the bounding box */
+            pointer-events: auto;
+          }
+          
+          /* Full interactable block if not disabled */
+          :host([no-interaction]) #yt-iframe {
+            pointer-events: none;
+          }
+        </style>
+        
+        <div id="portal-container">
+          <div id="iframe-wrapper">
+            <iframe id="yt-iframe" src="" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+          </div>
+        </div>
+      `;
+
+      // Initialization
+      const videoId = this.getAttribute('video-id');
+      if (videoId) {
+        this.attributeChangedCallback('video-id', '', videoId);
+      }
+      this.updateTransform();
+      
+      this.initThreeBase();
+  }
+
+  disconnectedCallback() {
+      if (this.animationFrameId) {
+          cancelAnimationFrame(this.animationFrameId);
+      }
+      if (this.resizeObserver) {
+          this.resizeObserver.disconnect();
+      }
+      if (this.renderer) {
+          this.renderer.dispose();
+      }
+      if (this.portalMaterial) this.portalMaterial.dispose();
+      if (this.particleMaterial) this.particleMaterial.dispose();
+  }
+
+  private initThreeBase() {
+      const container = this.shadowRoot!.getElementById('portal-container')!;
+      
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      this.camera.position.z = 1;
+      
+      this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      this.renderer.domElement.classList.add('webgl');
+      container.appendChild(this.renderer.domElement);
+      
+      // Portal Material
+      this.portalMaterial = new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: generateFragmentShader(this.config),
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      
+      const planeGeometry = new THREE.PlaneGeometry(2, 2);
+      const portalMesh = new THREE.Mesh(planeGeometry, this.portalMaterial);
+      this.scene.add(portalMesh);
+      
+      // Particles
+      const particleCount = 150;
+      const pGeom = new THREE.BufferGeometry();
+      const pPos = new Float32Array(particleCount * 3);
+      const pScale = new Float32Array(particleCount);
+      const pOffset = new Float32Array(particleCount);
+      
+      for (let i = 0; i < particleCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 0.88 + (Math.random() - 0.5) * 0.08;
+        pPos[i*3] = Math.cos(angle) * radius;
+        pPos[i*3+1] = Math.sin(angle) * radius;
+        pPos[i*3+2] = 0;
+        
+        pScale[i] = Math.random();
+        pOffset[i] = Math.random() * Math.PI * 2;
+      }
+      
+      pGeom.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      pGeom.setAttribute('aScale', new THREE.BufferAttribute(pScale, 1));
+      pGeom.setAttribute('aOffset', new THREE.BufferAttribute(pOffset, 1));
+      
+      this.particleMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(this.config.particleColor) }
+        },
+        vertexShader: `
+          uniform float uTime;
+          attribute float aScale;
+          attribute float aOffset;
+          varying float vAlpha;
+          void main() {
+            float angle = atan(position.y, position.x) + uTime * 0.2 * (aScale > 0.5 ? 1.0 : -0.8);
+            float radius = length(position.xy) + sin(uTime + aOffset) * 0.02;
+            vec3 newPos = vec3(cos(angle) * radius, sin(angle) * radius, position.z);
+            
+            vec4 mvPosition = modelViewMatrix * vec4(newPos, 1.0);
+            gl_PointSize = (15.0 + sin(uTime * 3.0 + aOffset) * 8.0 * aScale);
+            gl_Position = projectionMatrix * mvPosition;
+            
+            vAlpha = 0.4 + 0.6 * sin(uTime * 2.0 + aOffset);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          varying float vAlpha;
+          void main() {
+            vec2 st = gl_PointCoord - vec2(0.5);
+            float dist = length(st);
+            if (dist > 0.5) discard;
+            float glow = 0.5 / dist - 1.0;
+            gl_FragColor = vec4(uColor * glow, vAlpha * clamp(glow, 0.0, 1.0));
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      
+      const particles = new THREE.Points(pGeom, this.particleMaterial);
+      this.scene.add(particles);
+      
+      // Responsive Handling via ResizeObserver
+      this.resizeObserver = new ResizeObserver(() => {
+          const w = this.clientWidth;
+          const h = this.clientHeight;
+          this.renderer!.setSize(w, h, false);
+      });
+      this.resizeObserver.observe(this);
+      
+      this.clock = new THREE.Clock();
+      
+      const animate = () => {
+        this.animationFrameId = requestAnimationFrame(animate);
+        const time = this.clock!.getElapsedTime() * this.config.animationSpeed;
+        
+        this.portalMaterial!.uniforms.uTime.value = time;
+        this.particleMaterial!.uniforms.uTime.value = time;
+        
+        this.renderer!.render(this.scene!, this.camera!);
+      };
+      
+      animate();
+  }
+
+  private rebuildShader() {
+      if (this.portalMaterial) {
+          this.portalMaterial.fragmentShader = generateFragmentShader(this.config);
+          this.portalMaterial.needsUpdate = true;
+          
+          if (this.particleMaterial) {
+              this.particleMaterial.uniforms.uColor.value = new THREE.Color(this.config.particleColor);
+          }
+      }
+  }
+}
+
+// Define the custom element
+if (!customElements.get('magic-portal')) {
+  customElements.define('magic-portal', MagicPortal);
+}
