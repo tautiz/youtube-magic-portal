@@ -1,43 +1,54 @@
-# Magic Portal Web Component 🌌
+# YouTube Magic Portal Web Component 🌌
 
-Tai yra atskiras, pilnai inkapsuliuotas Web Component (`<magic-portal>`), kuris bet kokį YouTube vaizdo įrašą apgaubia magišku, procedūriškai generuojamu ir pilnai konfigūruojamu 3D portalu.
+This is a standalone, fully encapsulated Web Component (`<magic-portal>`) that wraps any YouTube video in a magical, procedurally generated and fully configurable 3D portal.
 
-Portalas naudoja **Three.js** ir modifikuotus **WebGL Shaders** su FBM (Fractal Brownian Motion), kad sukurtų organiško plazmos srauto ir tikroviškų žaibų efektus.
+The portal uses **Three.js** and customized **WebGL Shaders** with FBM (Fractal Brownian Motion) to create the organic plasma flow and realistic lightning effects.
 
-## 🔥 Pagrindinės savybės
+## 🔥 Key Features
 
-* **Visiška inkapsuliacija**: Komponentas veikia naudojant `Shadow DOM`, todėl CSS ir aplikacijos logika niekada nesusidurs su host programos (pvz., React, Vue ar paprasto HTML) stiliais.
-* **Organiški FBM šešėliai (Shaders)**: Vietoje statiškų animacijų naudojamas matematinis triukšmas, sukeliantis neprognozuojamus blyksnius ir plazmą.
-* **Žaibų generatorius**: Tikri, vietoje atsirandantys žaibų lankai.
-* **Kelių žiedų sistema**: Palaikomas neribotas portalo žiedų skaičius – kiekvienas su savo greičiu, kryptimi, storiu ir spalvomis.
-* **3D perspektyva (CSS 3D Transforms)**: Vaizdo įrašą (iframe) ir portalą galite akimirksniu pasukti norimu 3D kampu (Pitch, Yaw, Roll) išlaikant idealią perspektyvą.
+* **Full Encapsulation**: The component uses `Shadow DOM`, meaning that its CSS and logic will never collide with the host application's styles (e.g. React, Vue, or bare HTML).
+* **Organic FBM Shaders**: Instead of static animations, it uses mathematical noise to generate unpredictable flares and plasma.
+* **Lightning Generator**: Real, localized lightning arcs.
+* **Multi-ring System**: Supports an unlimited number of portal rings – each with its own speed, direction, thickness, and colors.
+* **3D Perspective (CSS 3D Transforms)**: You can instantly rotate the video (iframe) and the portal to any 3D angle (Pitch, Yaw, Roll) while maintaining a perfect perspective.
 
-## 🚀 Įdiegimas ir paleidimas
+## 🚀 Installation in your project
 
-1. Įdiekite projekto priklausomybes:
+Install directly from the GitHub repository via NPM:
+```bash
+npm install tautiz/youtube-magic-portal
+```
+
+Once installed, simply import the component in your code (`import 'youtube-magic-portal';` or use HTML `<script>` tags).
+
+---
+
+## 🛠️ Local Development
+
+1. Clone the repository and install the dependencies:
    ```bash
    npm install
    ```
-2. Paleiskite kūrimo (dev) serverį demonstracijai:
+2. Start the development server for the demo:
    ```bash
    npm run dev
    ```
-3. Sukompiliuokite paruoštą biblioteką:
+3. Build the ready-to-use library:
    ```bash
    npm run build
    ```
-   *Po kompiliacijos gausite `dist/magic-portal.es.js` (ir `umd` variantą), kurį galėsite importuoti į bet kurį projektą.* Komponentas naudoja standartinį Vanilla JavaScript, todėl veiks iškart.
+   *After building, you will get `dist/magic-portal.es.js` (and the `umd` variant) which you can import into any project.* The component uses standard Vanilla JavaScript, so it works out of the box.
 
-## 📖 Naudojimo instrukcija
+## 📖 Usage Instructions
 
-### HTML integracija
+### HTML Integration
 
-Paprasčiausiai įkelkite skriptą ir naudokite žymą `<magic-portal>`.
+If you use Vanilla JS / HTML, simply load the script directly from the `node_modules` or `dist` folder and use the `<magic-portal>` tag.
 
 ```html
-<script type="module" src="dist/magic-portal.es.js"></script>
+<script type="module" src="node_modules/youtube-magic-portal/dist/magic-portal.es.js"></script>
 
-<!-- Naudojimas su 3D CSS atributais ir video-id -->
+<!-- Usage with 3D CSS attributes and video-id -->
 <magic-portal 
     video-id="xxYJONmXE8w" 
     pitch="15" 
@@ -49,36 +60,36 @@ Paprasčiausiai įkelkite skriptą ir naudokite žymą `<magic-portal>`.
 </magic-portal>
 ```
 
-### Konfigūruojami HTML atributai
+### Configurable HTML Attributes
 
-Galite laisvai nustatyti ir keisti šiuos HTML atributus net komponentui veikiant:
-* `video-id`: YouTube vaizdo įrašo ID (pvz., `xxYJONmXE8w`).
-* `pitch`, `yaw`, `roll`: 3D pasukimo kampai laipsniais.
-* `scale`: Mastelis (pvz., `1.2`).
-* `width`, `height`: Portalo dydis (gali būti nurodytas pikseliais, procentais ar kitais CSS parametrais).
-* `no-interaction`: Standartinis (boolean) HTML atributas. Jį pridėjus (pvz. `<magic-portal no-interaction>`) atjungiama galimybė spaudyti ar valdyti vaizdo įrašo valdiklius pele, vizualiai paverčiant jį permatomu erdviniu „langeliu“.
+You can freely set and modify these HTML attributes even while the component is running:
+* `video-id`: The ID of the YouTube video (e.g. `xxYJONmXE8w`).
+* `pitch`, `yaw`, `roll`: 3D rotation angles in degrees.
+* `scale`: Scale factor (e.g. `1.2`).
+* `width`, `height`: Portal dimensions (can be specified in pixels, percentages, or other CSS units).
+* `no-interaction`: Standard boolean HTML attribute. When added (e.g. `<magic-portal no-interaction>`), it disables the ability to click or control the video via mouse, visually turning it into a transparent spatial "window".
 
-### Dinaminis Javascript konfigūravimas (Žiedų kūrimas)
+### Dynamic Javascript Configuration (Ring Creation)
 
-Galite pridėti kiek tik norite vizualinių žiedų dinamiškai naudodami komponento klasės API:
+You can add as many visual rings dynamically as you want using the component's class API:
 
 ```javascript
 const portal = document.querySelector('magic-portal');
 
-// Paimame esamą konfigūraciją
+// Get the existing configuration
 const config = portal.portalConfig;
 
-// Pridedame naują žiedą!
+// Add a new ring!
 config.rings.push({
-    colorBase: 0xffd700,    // Vidinė spalva (Hex formatu)
-    colorGlow: 0xffa500,    // Išorinis švytėjimas
-    speed: 2.0,             // Sukimosi greitis (neigiamas skaičius suka į kitą pusę)
-    thickness: 0.005,       // Rėmelio storis (linija)
-    radiusOffset: 0.04,     // Atstumas nuo pagrindo centruojant rėmelį (0.0 yra vidury)
-    intensity: 1.5,         // Švytėjimo stiprumas
-    organicComplexity: 0.3  // Kiek stipriai žiedas „išsikraipo“ dėka FBM (chaosas)
+    colorBase: 0xffd700,    // Base color (Hex format)
+    colorGlow: 0xffa500,    // Outer glow
+    speed: 2.0,             // Rotation speed (negative value rotates the other way)
+    thickness: 0.005,       // Ring thickness (line)
+    radiusOffset: 0.04,     // Distance from the base center (0.0 is exact middle)
+    intensity: 1.5,         // Glow strength
+    organicComplexity: 0.3  // How much the ring "distorts" thanks to FBM (chaos)
 });
 
-// Nustačius konfigūraciją komponentas pats perkraus ir atnaujins WebGL shaders kodą realiu laiku!
+// Setting the configuration makes the component reload and update the WebGL shaders code in real time!
 portal.portalConfig = config;
 ```

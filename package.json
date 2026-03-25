@@ -1,17 +1,35 @@
 {
-  "name": "magic-portal",
-  "private": true,
-  "version": "0.0.0",
+  "name": "youtube-magic-portal",
+  "version": "1.0.0",
   "type": "module",
+  "main": "dist/magic-portal.umd.js",
+  "module": "dist/magic-portal.es.js",
+  "types": "dist/main.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/magic-portal.es.js",
+      "require": "./dist/magic-portal.umd.js",
+      "types": "./dist/main.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tautiz/youtube-magic-portal.git"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "prepare": "npm run build"
   },
   "devDependencies": {
     "@types/three": "^0.183.1",
     "typescript": "~5.9.3",
-    "vite": "^8.0.1"
+    "vite": "^8.0.1",
+    "vite-plugin-dts": "^4.5.4"
   },
   "dependencies": {
     "three": "^0.183.2"
