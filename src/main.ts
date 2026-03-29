@@ -385,6 +385,7 @@ export class MagicPortal extends HTMLElement {
   private destroyYoutubePlayer() {
     this.ytGeneration += 1;
     this.stopEndBoundaryWatch();
+    this.endReachedFired = false;
     this.ytPlayerReady = false;
     if (this.ytPlayer) {
       try {
