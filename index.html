@@ -77,18 +77,62 @@
         <label>Scale: <input type="range" id="scale" min="0.5" max="1.5" step="0.05" value="1" style="width: 120px;"/></label>
       </div>
 
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; font-family: 'Playfair Display', serif;">
+        <button type="button" id="btn-play">Play</button>
+        <button type="button" id="btn-pause">Pause</button>
+        <button type="button" id="btn-stop">Stop</button>
+        <label>Volume <input type="range" id="vol" min="0" max="100" value="100" style="width: 100px; vertical-align: middle;" /></label>
+        <label>Start s <input type="number" id="start-s" min="0" step="1" value="0" style="width: 56px;" /></label>
+        <label>End s <input type="number" id="end-s" min="0" step="1" placeholder="off" style="width: 56px;" /></label>
+        <label><input type="checkbox" id="loop-on" checked /> loop</label>
+      </div>
+      <p id="player-log" style="font-size: 0.75rem; color: #8a7aab; margin-top: 8px; max-width: 520px;"></p>
       <p style="font-size: 0.8rem; color: #a796c9; margin-top: 10px;">Drag the sliders to simulate 3D space. Wait 3 seconds for config update!</p>
     </div>
     
     <!-- Simply drop the tag anywhere! -->
-    <magic-portal video-id="xxYJONmXE8w"></magic-portal>
+    <magic-portal id="demo-portal" video-id="xxYJONmXE8w"></magic-portal>
 
     <script type="module">
       import './src/main.ts';
 
-      const portal = document.querySelector('magic-portal');
+      const portal = document.getElementById('demo-portal');
       const btn = document.getElementById('demo-btn');
       const input = document.getElementById('demo-input');
+      const logEl = document.getElementById('player-log');
+
+      function log(msg) {
+        logEl.textContent = msg;
+      }
+
+      document.getElementById('btn-play').addEventListener('click', () => portal.play());
+      document.getElementById('btn-pause').addEventListener('click', () => portal.pause());
+      document.getElementById('btn-stop').addEventListener('click', () => portal.stop());
+      document.getElementById('vol').addEventListener('input', (e) => {
+        portal.volume = Number(e.target.value);
+      });
+      document.getElementById('start-s').addEventListener('change', (e) => {
+        portal.startSeconds = Number(e.target.value) || 0;
+      });
+      document.getElementById('end-s').addEventListener('change', (e) => {
+        const v = e.target.value;
+        if (v === '' || v === null) portal.removeAttribute('end-seconds');
+        else portal.setAttribute('end-seconds', String(v));
+      });
+      document.getElementById('loop-on').addEventListener('change', (e) => {
+        if (e.target.checked) portal.setAttribute('loop', '');
+        else portal.setAttribute('loop', 'false');
+      });
+
+      portal.addEventListener('portal-player-ready', (e) => {
+        log('Ready: ' + JSON.stringify(e.detail));
+      });
+      portal.addEventListener('portal-state-change', (e) => {
+        log('State: ' + e.detail.state + ' · time ' + portal.getCurrentTime().toFixed(1) + 's');
+      });
+      portal.addEventListener('portal-end-reached', (e) => {
+        log('End reached: ' + JSON.stringify(e.detail));
+      });
 
       btn.addEventListener('click', () => {
         const url = input.value;

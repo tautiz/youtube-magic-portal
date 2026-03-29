@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ensureYouTubeIframeAPI } from './youtube-iframe-api';
 
 export interface RingConfig {
   colorBase: number;
@@ -43,6 +44,11 @@ export const DEFAULT_CONFIG = {
     }
   ] as RingConfig[]
 };
+
+/** Custom įvykiai ant host `<magic-portal>` (bubbles + composed). */
+export const PORTAL_PLAYER_READY = 'portal-player-ready';
+export const PORTAL_STATE_CHANGE = 'portal-state-change';
+export const PORTAL_END_REACHED = 'portal-end-reached';
 
 function generateFragmentShader(config: typeof DEFAULT_CONFIG) {
   let ringLogic = "";
@@ -165,6 +171,18 @@ function generateFragmentShader(config: typeof DEFAULT_CONFIG) {
   `;
 }
 
+function clampVolume(n: number): number {
+  if (Number.isNaN(n)) return 100;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+
+function parseOptionalSeconds(value: string | null): number | undefined {
+  if (value === null || value === '') return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return n;
+}
+
 export class MagicPortal extends HTMLElement {
   private config: typeof DEFAULT_CONFIG;
   private scene?: THREE.Scene;
@@ -176,13 +194,22 @@ export class MagicPortal extends HTMLElement {
   private animationFrameId?: number;
   private resizeObserver?: ResizeObserver;
 
+  private ytPlayer: YTPlayerInstance | null = null;
+  private ytPlayerReady = false;
+  private ytGeneration = 0;
+  private ytEnsureInFlight: Promise<void> | null = null;
+  private pendingVolume: number | null = null;
+  private playWhenReady = false;
+  private endBoundaryRafId: number | null = null;
+  private endReachedFired = false;
+  private shadowTemplateReady = false;
+
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
     this.config = JSON.parse(JSON.stringify(DEFAULT_CONFIG)); 
   }
 
-  // Allow setting custom configuration dynamically
   set portalConfig(newConfig: Partial<typeof DEFAULT_CONFIG>) {
     this.config = { ...this.config, ...newConfig };
     this.rebuildShader();
@@ -192,24 +219,351 @@ export class MagicPortal extends HTMLElement {
     return this.config;
   }
 
-  // Observed attributes for easy HTML-level configuration
   static get observedAttributes() {
-    return ['video-id', 'no-interaction', 'pitch', 'yaw', 'roll', 'scale', 'width', 'height'];
+    return [
+      'video-id',
+      'no-interaction',
+      'pitch',
+      'yaw',
+      'roll',
+      'scale',
+      'width',
+      'height',
+      'volume',
+      'start-seconds',
+      'end-seconds',
+      'loop'
+    ];
   }
 
   attributeChangedCallback(name: string, _oldVal: string, newVal: string) {
-    if (name === 'video-id') {
-      const iframe = this.shadowRoot?.querySelector('#yt-iframe') as HTMLIFrameElement;
-      if (iframe && newVal) {
-        iframe.src = "https://www.youtube.com/embed/" + newVal + "?autoplay=1&mute=0&controls=1&loop=1&playlist=" + newVal;
+    if (!this.shadowTemplateReady) {
+      if (['pitch', 'yaw', 'roll', 'scale'].includes(name)) {
+        this.updateTransform();
+      } else if (name === 'width') {
+        this.style.width = isNaN(Number(newVal)) ? newVal : newVal + 'px';
+      } else if (name === 'height') {
+        this.style.height = isNaN(Number(newVal)) ? newVal : newVal + 'px';
       }
-    } else if (['pitch', 'yaw', 'roll', 'scale'].includes(name)) {
+      return;
+    }
+
+    if (
+      name === 'video-id' ||
+      name === 'start-seconds' ||
+      name === 'end-seconds' ||
+      name === 'loop'
+    ) {
+      this.destroyYoutubePlayer();
+      void this.ensureYoutubePlayer();
+      return;
+    }
+    if (name === 'volume') {
+      this.applyVolumeFromAttribute();
+      return;
+    }
+    if (['pitch', 'yaw', 'roll', 'scale'].includes(name)) {
       this.updateTransform();
     } else if (name === 'width') {
       this.style.width = isNaN(Number(newVal)) ? newVal : newVal + 'px';
     } else if (name === 'height') {
       this.style.height = isNaN(Number(newVal)) ? newVal : newVal + 'px';
     }
+  }
+
+  private getVideoId(): string | null {
+    const id = this.getAttribute('video-id');
+    if (!id || !id.trim()) return null;
+    return id.trim();
+  }
+
+  /** Numatyta įjungta (kaip ankstesnis embed su loop=1), išjungiama su `loop=\"false\"`. */
+  private isLoopEnabled(): boolean {
+    const v = this.getAttribute('loop');
+    if (v === null) return true;
+    const lower = v.toLowerCase();
+    if (lower === 'false' || lower === '0' || lower === 'off' || lower === 'no') return false;
+    return true;
+  }
+
+  private shouldUsePlayerLoop(): boolean {
+    return this.isLoopEnabled() && this.getConfiguredEndSeconds() === undefined;
+  }
+
+  private getConfiguredEndSeconds(): number | undefined {
+    return parseOptionalSeconds(this.getAttribute('end-seconds'));
+  }
+
+  private getConfiguredStartSeconds(): number | undefined {
+    return parseOptionalSeconds(this.getAttribute('start-seconds'));
+  }
+
+  private buildPlayerVars(videoId: string): Record<string, string | number | undefined> {
+    const start = this.getConfiguredStartSeconds();
+    const end = this.getConfiguredEndSeconds();
+    const loopOn = this.shouldUsePlayerLoop();
+    const vars: Record<string, string | number | undefined> = {
+      autoplay: 1,
+      controls: 1,
+      mute: 0,
+      rel: 0
+    };
+    if (start !== undefined) vars.start = start;
+    if (end !== undefined) vars.end = end;
+    if (loopOn) {
+      vars.loop = 1;
+      vars.playlist = videoId;
+    } else {
+      vars.loop = 0;
+    }
+    return vars;
+  }
+
+  private dispatchPortalEvent(type: string, detail: object) {
+    this.dispatchEvent(
+      new CustomEvent(type, {
+        detail,
+        bubbles: true,
+        composed: true
+      })
+    );
+  }
+
+  private stopEndBoundaryWatch() {
+    if (this.endBoundaryRafId !== null) {
+      cancelAnimationFrame(this.endBoundaryRafId);
+      this.endBoundaryRafId = null;
+    }
+  }
+
+  private startEndBoundaryWatch() {
+    this.stopEndBoundaryWatch();
+    const end = this.getConfiguredEndSeconds();
+    const YT = window.YT;
+    if (end === undefined || !this.ytPlayer || !YT) return;
+
+    const tick = () => {
+      this.endBoundaryRafId = requestAnimationFrame(tick);
+      if (!this.ytPlayer || !this.isConnected) {
+        this.stopEndBoundaryWatch();
+        return;
+      }
+      const state = this.ytPlayer.getPlayerState();
+      if (state !== YT.PlayerState.PLAYING) return;
+
+      const t = this.ytPlayer.getCurrentTime();
+      if (t >= end - 0.05) {
+        this.ytPlayer.pauseVideo();
+        this.ytPlayer.seekTo(end, true);
+        this.stopEndBoundaryWatch();
+        if (!this.endReachedFired) {
+          this.endReachedFired = true;
+          this.dispatchPortalEvent(PORTAL_END_REACHED, { currentTime: t, endSeconds: end });
+        }
+      }
+    };
+    this.endBoundaryRafId = requestAnimationFrame(tick);
+  }
+
+  private resetEndReachedForPlayback() {
+    this.endReachedFired = false;
+  }
+
+  private applyVolumeFromAttribute() {
+    const raw = this.getAttribute('volume');
+    if (raw === null || raw === '') {
+      this.pendingVolume = null;
+      return;
+    }
+    const v = clampVolume(Number(raw));
+    this.pendingVolume = v;
+    if (this.ytPlayer && this.ytPlayerReady) {
+      this.ytPlayer.setVolume(v);
+    }
+  }
+
+  private destroyYoutubePlayer() {
+    this.ytGeneration += 1;
+    this.stopEndBoundaryWatch();
+    this.ytPlayerReady = false;
+    if (this.ytPlayer) {
+      try {
+        this.ytPlayer.destroy();
+      } catch {
+        /* ignore */
+      }
+      this.ytPlayer = null;
+    }
+  }
+
+  private ensureYoutubePlayer(): Promise<void> {
+    if (this.ytEnsureInFlight) {
+      return this.ytEnsureInFlight;
+    }
+    this.ytEnsureInFlight = this.runEnsureYoutubePlayer().finally(() => {
+      this.ytEnsureInFlight = null;
+    });
+    return this.ytEnsureInFlight;
+  }
+
+  private async runEnsureYoutubePlayer(): Promise<void> {
+    const videoId = this.getVideoId();
+    const host = this.shadowRoot?.getElementById('yt-player-host');
+    if (!this.isConnected || !host) return;
+
+    if (!videoId) {
+      this.destroyYoutubePlayer();
+      return;
+    }
+
+    const generation = this.ytGeneration;
+    await ensureYouTubeIframeAPI();
+    if (!this.isConnected || generation !== this.ytGeneration) return;
+
+    const YT = window.YT;
+    const currentId = this.getVideoId();
+    const el = this.shadowRoot?.getElementById('yt-player-host');
+    if (!YT?.Player || !currentId || !el) return;
+    if (this.ytPlayer) return;
+
+    this.ytPlayer = new YT.Player(el, {
+      height: '100%',
+      width: '100%',
+      videoId: currentId,
+      playerVars: this.buildPlayerVars(currentId),
+      events: {
+        onReady: (e) => this.onYoutubeReady(e.target, generation),
+        onStateChange: (ev) =>
+          this.onYoutubeStateChange(ev.data, ev.target, generation)
+      }
+    });
+  }
+
+  private onYoutubeReady(player: YTPlayerInstance, generation: number) {
+    if (!this.isConnected || generation !== this.ytGeneration) return;
+    this.ytPlayerReady = true;
+    const id = this.getVideoId();
+    if (this.pendingVolume !== null) {
+      player.setVolume(this.pendingVolume);
+    } else {
+      const attr = this.getAttribute('volume');
+      if (attr !== null && attr !== '') {
+        player.setVolume(clampVolume(Number(attr)));
+      }
+    }
+    this.dispatchPortalEvent(PORTAL_PLAYER_READY, { videoId: id });
+    if (this.getConfiguredEndSeconds() !== undefined) {
+      this.startEndBoundaryWatch();
+    }
+    if (this.playWhenReady) {
+      player.playVideo();
+      this.playWhenReady = false;
+    }
+  }
+
+  private onYoutubeStateChange(
+    state: number,
+    _player: YTPlayerInstance,
+    generation: number
+  ) {
+    if (!this.isConnected || generation !== this.ytGeneration) return;
+    const YT = window.YT;
+    this.dispatchPortalEvent(PORTAL_STATE_CHANGE, { state });
+    if (!YT) return;
+
+    if (state === YT.PlayerState.PLAYING) {
+      this.resetEndReachedForPlayback();
+      if (this.getConfiguredEndSeconds() !== undefined) {
+        this.startEndBoundaryWatch();
+      }
+    }
+
+    if (state === YT.PlayerState.ENDED && this.getConfiguredEndSeconds() !== undefined) {
+      if (!this.endReachedFired) {
+        this.endReachedFired = true;
+        const t = this.ytPlayer?.getCurrentTime() ?? this.getConfiguredEndSeconds()!;
+        this.dispatchPortalEvent(PORTAL_END_REACHED, {
+          currentTime: t,
+          endSeconds: this.getConfiguredEndSeconds()
+        });
+      }
+    }
+  }
+
+  /** Garsas 0–100 (vieša konvencija). */
+  get volume(): number {
+    const raw = this.getAttribute('volume');
+    if (raw !== null && raw !== '') {
+      return clampVolume(Number(raw));
+    }
+    if (this.ytPlayer && this.ytPlayerReady) {
+      return clampVolume(this.ytPlayer.getVolume());
+    }
+    return 100;
+  }
+
+  set volume(value: number) {
+    const v = clampVolume(value);
+    this.setAttribute('volume', String(v));
+  }
+
+  get startSeconds(): number {
+    return this.getConfiguredStartSeconds() ?? 0;
+  }
+
+  set startSeconds(value: number) {
+    if (!Number.isFinite(value) || value < 0) return;
+    this.setAttribute('start-seconds', String(value));
+  }
+
+  get endSeconds(): number | undefined {
+    return this.getConfiguredEndSeconds();
+  }
+
+  set endSeconds(value: number | undefined) {
+    if (value === undefined || value === null) {
+      this.removeAttribute('end-seconds');
+    } else if (Number.isFinite(value) && value >= 0) {
+      this.setAttribute('end-seconds', String(value));
+    }
+  }
+
+  play(): void {
+    if (!this.getVideoId()) return;
+    if (this.ytPlayer && this.ytPlayerReady) {
+      this.ytPlayer.playVideo();
+      return;
+    }
+    this.playWhenReady = true;
+    void this.ensureYoutubePlayer();
+  }
+
+  pause(): void {
+    if (this.ytPlayer && this.ytPlayerReady) {
+      this.ytPlayer.pauseVideo();
+    }
+  }
+
+  /** Pauzė + peršokimas į 0 s (semantika „stop“). */
+  stop(): void {
+    if (this.ytPlayer && this.ytPlayerReady) {
+      this.ytPlayer.pauseVideo();
+      this.ytPlayer.seekTo(0, true);
+    }
+  }
+
+  setVolume(n: number): void {
+    this.volume = n;
+  }
+
+  seekTo(seconds: number): void {
+    if (!this.ytPlayer || !this.ytPlayerReady || !Number.isFinite(seconds)) return;
+    this.ytPlayer.seekTo(Math.max(0, seconds), true);
+  }
+
+  getCurrentTime(): number {
+    if (!this.ytPlayer || !this.ytPlayerReady) return 0;
+    return this.ytPlayer.getCurrentTime();
   }
 
   private updateTransform() {
@@ -224,7 +578,6 @@ export class MagicPortal extends HTMLElement {
   }
 
   connectedCallback() {
-      // Define inner markup with isolated styles
       this.shadowRoot!.innerHTML = `
         <style>
           :host {
@@ -242,7 +595,7 @@ export class MagicPortal extends HTMLElement {
             display: flex;
             justify-content: center;
             align-items: center;
-            pointer-events: none; /* Let canvas handle its own depth, but mostly we want clicks to pass to iframe if possible */
+            pointer-events: none;
             transform-style: preserve-3d;
             transition: transform 0.1s ease-out;
           }
@@ -254,14 +607,14 @@ export class MagicPortal extends HTMLElement {
             width: 100%;
             height: 100%;
             z-index: 10;
-            pointer-events: none; /* Let clicks pass through the magic ring to the iframe */
+            pointer-events: none;
           }
           
           #iframe-wrapper {
             position: relative;
-            width: 86%; /* Slightly smaller than canvas bounds to fit inside ring (0.86 aligns with 0.88 radius) */
+            width: 86%;
             height: 86%;
-            border-radius: 50%; /* Oval/ellipse shape to match WebGL */
+            border-radius: 50%;
             overflow: hidden;
             z-index: 5;
             box-shadow: 0 0 50px rgba(0, 0, 0, 0.9) inset;
@@ -270,7 +623,8 @@ export class MagicPortal extends HTMLElement {
             border: 4px solid rgba(130, 90, 255, 0.2);
           }
           
-          #yt-iframe {
+          #yt-player-host,
+          #iframe-wrapper iframe {
             width: 150%;
             height: 150%;
             border: none;
@@ -278,34 +632,38 @@ export class MagicPortal extends HTMLElement {
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
-            /* Fill the bounding box */
             pointer-events: auto;
           }
           
-          /* Full interactable block if not disabled */
-          :host([no-interaction]) #yt-iframe {
+          :host([no-interaction]) #iframe-wrapper,
+          :host([no-interaction]) #iframe-wrapper * {
             pointer-events: none;
           }
         </style>
         
         <div id="portal-container">
           <div id="iframe-wrapper">
-            <iframe id="yt-iframe" src="" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+            <div id="yt-player-host"></div>
           </div>
         </div>
       `;
 
-      // Initialization
+      this.shadowTemplateReady = true;
       const videoId = this.getAttribute('video-id');
       if (videoId) {
         this.attributeChangedCallback('video-id', '', videoId);
       }
       this.updateTransform();
+      this.applyVolumeFromAttribute();
       
       this.initThreeBase();
+      void this.ensureYoutubePlayer();
   }
 
   disconnectedCallback() {
+      this.shadowTemplateReady = false;
+      this.destroyYoutubePlayer();
+      this.playWhenReady = false;
       if (this.animationFrameId) {
           cancelAnimationFrame(this.animationFrameId);
       }
@@ -330,7 +688,6 @@ export class MagicPortal extends HTMLElement {
       this.renderer.domElement.classList.add('webgl');
       container.appendChild(this.renderer.domElement);
       
-      // Portal Material
       this.portalMaterial = new THREE.ShaderMaterial({
         uniforms: { uTime: { value: 0 } },
         vertexShader: `
@@ -350,7 +707,6 @@ export class MagicPortal extends HTMLElement {
       const portalMesh = new THREE.Mesh(planeGeometry, this.portalMaterial);
       this.scene.add(portalMesh);
       
-      // Particles
       const particleCount = 150;
       const pGeom = new THREE.BufferGeometry();
       const pPos = new Float32Array(particleCount * 3);
@@ -413,7 +769,6 @@ export class MagicPortal extends HTMLElement {
       const particles = new THREE.Points(pGeom, this.particleMaterial);
       this.scene.add(particles);
       
-      // Responsive Handling via ResizeObserver
       this.resizeObserver = new ResizeObserver(() => {
           const w = this.clientWidth;
           const h = this.clientHeight;
@@ -448,7 +803,6 @@ export class MagicPortal extends HTMLElement {
   }
 }
 
-// Define the custom element
 if (!customElements.get('magic-portal')) {
   customElements.define('magic-portal', MagicPortal);
 }
